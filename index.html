@@ -1,0 +1,947 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>드론 시뮬레이션</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#eaf2f8; --panel:#ffffff; --ink:#122334; --muted:#5b7186;
+    --line:#d5e2ec; --accent:#f06423; --accent2:#0e7cc4; --good:#159947;
+    --hud:rgba(8,22,36,.78); --hud-line:rgba(255,255,255,.16);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#0a141f; --panel:#12202f; --ink:#e8f1f8; --muted:#93a9bc; --line:#22384c; }
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
+    padding-bottom:max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px));
+  }
+  button,select{font:inherit; min-height:2.25rem}
+  button{cursor:pointer}
+  .wrap{max-width:1180px; margin:0 auto; padding:14px 14px 40px}
+
+  /* ---------- simulator stage ---------- */
+  .stage{
+    position:relative; border-radius:20px; overflow:hidden;
+    height:min(80svh,760px); min-height:480px;
+    background:linear-gradient(#6db9ef,#dff3ff);
+    box-shadow:0 18px 44px rgba(10,35,58,.28);
+    touch-action:none; user-select:none; -webkit-user-select:none;
+  }
+  #scene{position:absolute; inset:0; width:100%; height:100%; display:block}
+  .hud{
+    position:absolute; background:var(--hud); color:#eaf4fc;
+    border:1px solid var(--hud-line); border-radius:14px;
+    backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+  }
+  .hud-stats{top:12px; left:12px; padding:10px 14px; display:grid; grid-template-columns:auto auto; gap:2px 14px; font-size:13px}
+  .hud-stats .k{color:#9fc3dd}
+  .hud-stats .v{font-family:"JetBrains Mono",monospace; font-weight:700; text-align:right; min-width:74px}
+  .battery-bar{grid-column:1/-1; height:6px; border-radius:3px; background:rgba(255,255,255,.18); overflow:hidden; margin-top:5px}
+  .battery-fill{height:100%; width:100%; background:#37d67a; border-radius:3px; transition:width .3s}
+  .battery-fill.low{background:#f5b921}.battery-fill.crit{background:#f04438}
+  .hud-mission{top:12px; right:12px; padding:10px 14px; text-align:right; font-size:13px; line-height:1.5}
+  .hud-mission .big{font-size:19px; font-weight:900}
+  .hud-mission .time{font-family:"JetBrains Mono",monospace; color:#ffd9a8; font-weight:700}
+  .guide{display:flex; align-items:center; gap:8px; justify-content:flex-end; margin-top:2px; color:#cfe7f7}
+  #guideArrow{display:inline-block; font-size:18px; color:var(--accent); transition:transform .12s linear}
+  #minimap{position:absolute; top:118px; right:12px; width:118px; height:118px; border-radius:14px;
+    background:rgba(8,22,36,.62); border:1px solid var(--hud-line); backdrop-filter:blur(6px)}
+  .hud-tools{position:absolute; top:12px; left:50%; transform:translateX(-50%); display:flex; gap:8px}
+  .hud-tools button{
+    border:1px solid var(--hud-line); background:var(--hud); color:#eaf4fc;
+    border-radius:999px; padding:6px 14px; font-size:13px; font-weight:700; backdrop-filter:blur(8px);
+    white-space:nowrap;
+  }
+  .hud-tools button:hover{background:rgba(20,48,72,.9)}
+  .toast{
+    position:absolute; left:50%; top:22%; transform:translate(-50%,-8px);
+    background:rgba(8,22,36,.85); color:#fff; font-weight:800; font-size:clamp(16px,3vw,24px);
+    padding:12px 26px; border-radius:999px; opacity:0; pointer-events:none;
+    transition:opacity .25s, transform .25s; white-space:nowrap; max-width:92%;
+  }
+  .toast.show{opacity:1; transform:translate(-50%,0)}
+  .start-hint{
+    position:absolute; left:50%; bottom:18px; transform:translateX(-50%);
+    background:rgba(8,22,36,.78); color:#eaf4fc; border:1px solid var(--hud-line);
+    padding:9px 18px; border-radius:999px; font-size:14px; white-space:nowrap; max-width:94%;
+    overflow:hidden; text-overflow:ellipsis;
+  }
+  .start-hint b{color:#ffb27a}
+  .start-hint.hide{display:none}
+
+  /* mobile joysticks */
+  .stick{
+    position:absolute; bottom:64px; width:118px; height:118px; border-radius:50%;
+    background:rgba(8,22,36,.34); border:1.5px solid rgba(255,255,255,.45);
+    display:none; touch-action:none;
+  }
+  .stick .nub{
+    position:absolute; left:50%; top:50%; width:50px; height:50px; border-radius:50%;
+    background:rgba(255,255,255,.88); transform:translate(-50%,-50%);
+    box-shadow:0 4px 14px rgba(0,0,0,.35); pointer-events:none;
+  }
+  .stick .lbl{position:absolute; left:0; right:0; bottom:-22px; text-align:center; color:#fff;
+    font-size:12px; font-weight:700; text-shadow:0 1px 4px rgba(0,0,0,.6)}
+  #stickL{left:18px} #stickR{right:18px}
+  @media (pointer:coarse), (max-width:820px){
+    .stick{display:block}
+    .start-hint{display:none}
+    #minimap{width:92px; height:92px; top:112px}
+    .hud-stats{font-size:12px; padding:8px 11px}
+    .hud-mission{font-size:12px; padding:8px 11px}
+    .hud-tools{top:auto; bottom:10px; gap:6px}
+    .hud-tools button{padding:5px 10px; font-size:12px}
+    .stage{min-height:560px; height:82svh}
+  }
+  @media (max-width:520px){
+    .hud-stats .v{min-width:60px}
+    .hud-tools button{padding:6px 10px; font-size:12px}
+  }
+
+  /* ---------- below panels ---------- */
+  .grid{display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px}
+  @media (max-width:820px){ .grid{grid-template-columns:1fr} }
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:20px 22px}
+  .card h2{margin:0 0 6px; font-size:19px; font-weight:900; letter-spacing:-.01em}
+  .card p{margin:0 0 12px; color:var(--muted); line-height:1.65; font-size:14.5px}
+  .keys{display:grid; grid-template-columns:1fr 1fr; gap:9px 18px; font-size:14px}
+  @media (max-width:480px){ .keys{grid-template-columns:1fr} }
+  .keys div{display:flex; align-items:center; gap:8px; color:var(--muted)}
+  kbd{
+    font-family:"JetBrains Mono",monospace; font-size:12px; font-weight:700; color:var(--ink);
+    background:var(--bg); border:1px solid var(--line); border-bottom-width:3px;
+    border-radius:7px; padding:2px 8px; white-space:nowrap;
+  }
+  .row{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:14px}
+  .btn{
+    border:0; border-radius:12px; padding:11px 18px; font-weight:800; font-size:14.5px;
+    background:var(--accent); color:#fff; box-shadow:0 6px 16px rgba(240,100,35,.35);
+  }
+  .btn:active{transform:translateY(1px)}
+  .btn.ghost{background:transparent; color:var(--accent2); border:1.5px solid var(--accent2); box-shadow:none}
+  select{
+    border:1.5px solid var(--line); border-radius:12px; padding:9px 12px;
+    background:var(--panel); color:var(--ink); font-weight:700;
+  }
+  .steps{margin:0; padding-left:22px; line-height:1.9; font-size:14.5px; color:var(--muted)}
+  .steps b{color:var(--ink)}
+  .addr{
+    font-family:"JetBrains Mono",monospace; font-weight:700; font-size:15px;
+    background:var(--bg); border:1px dashed var(--accent2); color:var(--accent2);
+    border-radius:12px; padding:11px 14px; margin-top:12px; word-break:break-all;
+  }
+  .note{font-size:13px; color:var(--muted); margin-top:10px; line-height:1.6}
+  footer{margin-top:22px; text-align:center; color:var(--muted); font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <section class="stage" id="stage" aria-label="드론 시뮬레이션 화면">
+    <canvas id="scene"></canvas>
+
+    <div class="hud hud-stats" aria-live="off">
+      <span class="k">고도</span><span class="v" id="hAlt">6.0 m</span>
+      <span class="k">속도</span><span class="v" id="hSpd">0.0 m/s</span>
+      <span class="k">방향</span><span class="v" id="hHdg">북 0°</span>
+      <span class="k">바람</span><span class="v" id="hWind">0.0 m/s</span>
+      <span class="k">배터리</span><span class="v" id="hBat">100%</span>
+      <div class="battery-bar"><div class="battery-fill" id="batFill"></div></div>
+    </div>
+
+    <div class="hud hud-mission">
+      <div class="big">링 <span id="hRing">0</span> / 8</div>
+      <div>기록 <span class="time" id="hTime">00:00.0</span></div>
+      <div class="guide"><span id="guideArrow">⬆</span><span id="guideDist">다음 링 40m</span></div>
+    </div>
+    <canvas id="minimap" width="236" height="236" aria-label="미니맵"></canvas>
+
+    <div class="hud-tools">
+      <button type="button" id="btnCam">카메라: 추적</button>
+      <button type="button" id="btnLand">자동 착륙</button>
+      <button type="button" id="btnReset">처음부터</button>
+    </div>
+
+    <div class="toast" id="toast"></div>
+    <div class="start-hint" id="startHint"><b>W</b> 키를 눌러 출발하세요 · 주황색 링을 순서대로 통과하면 됩니다</div>
+
+    <div class="stick" id="stickL" aria-label="이동 조이스틱"><div class="nub"></div><div class="lbl">이동</div></div>
+    <div class="stick" id="stickR" aria-label="고도·회전 조이스틱"><div class="nub"></div><div class="lbl">고도 · 회전</div></div>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <h2>조종 방법</h2>
+      <p>주황색 링 8개를 순서대로 통과하는 코스입니다. 화면 오른쪽 위 화살표가 다음 링 방향을 알려 주고, 미니맵에서 위치를 확인할 수 있어요.</p>
+      <div class="keys">
+        <div><kbd>W</kbd><kbd>S</kbd> 전진 · 후진</div>
+        <div><kbd>A</kbd><kbd>D</kbd> 좌 · 우 이동</div>
+        <div><kbd>Q</kbd><kbd>E</kbd> 또는 <kbd>←</kbd><kbd>→</kbd> 회전</div>
+        <div><kbd>Space</kbd> 상승</div>
+        <div><kbd>Shift</kbd> 하강</div>
+        <div><kbd>C</kbd> 카메라 전환 (추적/FPV)</div>
+        <div><kbd>R</kbd> 처음부터</div>
+        <div>폰에서는 양쪽 조이스틱으로 조종</div>
+      </div>
+      <div class="row">
+        <label for="difficulty" style="font-weight:700;font-size:14px">난이도</label>
+        <select id="difficulty">
+          <option value="0">쉬움 — 바람 없음</option>
+          <option value="1" selected>보통 — 약한 바람</option>
+          <option value="2">어려움 — 강한 돌풍</option>
+        </select>
+      </div>
+      <p class="note">건물에 부딪히면 기체가 손상되고 배터리가 빨리 닳아요. 배터리가 다 되면 그 자리에 착륙하니, 그 전에 코스를 마쳐 보세요.</p>
+    </section>
+
+    <section class="card">
+      <h2>GitHub 홈페이지로 올리기</h2>
+      <p>이 페이지는 파일 하나로 동작합니다. 아래 버튼으로 <b>index.html</b>을 내려받아 GitHub 저장소에 올리면 그대로 홈페이지가 됩니다.</p>
+      <ol class="steps">
+        <li>GitHub에서 새 저장소 <b>drone-sim</b> 만들기 (Public)</li>
+        <li>내려받은 <b>index.html</b> 파일을 저장소에 업로드</li>
+        <li>저장소 <b>Settings → Pages</b>에서 Branch를 <b>main</b>으로 선택하고 저장</li>
+        <li>1~2분 뒤 아래 주소로 접속</li>
+      </ol>
+      <div class="addr">o0rose0o.github.io/drone-sim/</div>
+      <div class="row">
+        <button type="button" class="btn" id="btnDownload">index.html 내려받기</button>
+        <a class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center" href="https://github.com/new" target="_blank" rel="noopener">GitHub 새 저장소 만들기</a>
+      </div>
+      <p class="note">저장소 이름을 다르게 지으면 주소의 마지막 부분만 그 이름으로 바뀝니다.</p>
+    </section>
+  </div>
+
+  <footer>드론 시뮬레이션 · 키보드와 터치 조이스틱으로 조종하는 링 통과 코스</footer>
+</div>
+
+<script>
+(function(){
+"use strict";
+var stage=document.getElementById('stage');
+var canvas=document.getElementById('scene');
+var ctx=canvas.getContext('2d');
+var mini=document.getElementById('minimap');
+var mctx=mini.getContext('2d');
+var W=0,H=0,DPR=1;
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=stage.clientWidth; H=stage.clientHeight;
+  canvas.width=W*DPR; canvas.height=H*DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize',resize); resize();
+
+/* ---------------- world data ---------------- */
+function seeded(seed){ return function(){ seed=(seed*1103515245+12345)&0x7fffffff; return seed/0x7fffffff; }; }
+var rnd=seeded(20261218);
+
+var rings=[
+  {x:0,   y:8,  z:-42},
+  {x:32,  y:13, z:-82},
+  {x:68,  y:17, z:-68},
+  {x:84,  y:11, z:-28},
+  {x:56,  y:19, z:12},
+  {x:14,  y:14, z:38},
+  {x:-36, y:10, z:26},
+  {x:-58, y:16, z:-24}
+];
+rings.forEach(function(r,i){
+  var prev=i===0?{x:0,z:0}:rings[i-1];
+  var next=i===rings.length-1?{x:0,z:0}:rings[i+1];
+  var dx=next.x-prev.x, dz=next.z-prev.z, len=Math.hypot(dx,dz)||1;
+  r.nx=dx/len; r.nz=dz/len;           // ring normal (travel direction)
+  r.ux=-r.nz; r.uz=r.nx;              // ring horizontal axis
+});
+
+var buildings=[];
+for(var gx=-5;gx<=5;gx++)for(var gz=-5;gz<=5;gz++){
+  var bx=gx*38+(rnd()-0.5)*10, bz=gz*38+(rnd()-0.5)*10;
+  if(Math.hypot(bx,bz)<34) continue;
+  if(Math.abs(bx)<22&&bz<0&&bz>-170) continue; // keep the first-ring corridor clear
+  var nearRing=rings.some(function(r){return Math.hypot(bx-r.x,bz-r.z)<26;});
+  if(nearRing) continue;
+  if(rnd()<0.22) continue;
+  buildings.push({x:bx,z:bz,w:13+rnd()*9,d:13+rnd()*9,h:9+rnd()*30,
+    tone:0.82+rnd()*0.3, hue:rnd()});
+}
+var trees=[];
+for(var i=0;i<150;i++){
+  var tx=(rnd()-0.5)*420, tz=(rnd()-0.5)*420;
+  if(Math.hypot(tx,tz)<16) continue;
+  if(buildings.some(function(b){return Math.abs(tx-b.x)<b.w/2+3&&Math.abs(tz-b.z)<b.d/2+3;})) continue;
+  trees.push({x:tx,z:tz,s:0.8+rnd()*0.9});
+}
+var clouds=[];
+for(var c=0;c<26;c++) clouds.push({x:(rnd()-0.5)*520,y:46+rnd()*26,z:(rnd()-0.5)*520,s:14+rnd()*22});
+
+/* ---------------- state ---------------- */
+var S;
+function reset(){
+  S={ pos:{x:0,y:6,z:6}, vel:{x:0,y:0,z:0}, yaw:0,
+      ring:0, started:false, finished:false, time:0, best:null,
+      battery:100, hull:100, landing:false, dead:false,
+      camMode:0, crashMsgAt:-9, particles:[] };
+  if(window.__best!=null) S.best=window.__best;
+  document.getElementById('startHint').classList.remove('hide');
+  updateMissionHud();
+}
+var keys={};
+var stickL={x:0,y:0}, stickR={x:0,y:0};
+var difficulty=1;
+
+var toastEl=document.getElementById('toast'), toastTimer=0;
+function toast(msg,ms){
+  toastEl.textContent=msg; toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){toastEl.classList.remove('show');},ms||2200);
+}
+function fmtTime(t){
+  var m=Math.floor(t/60), s=t-m*60;
+  return (m<10?'0':'')+m+':'+(s<10?'0':'')+s.toFixed(1);
+}
+function updateMissionHud(){
+  document.getElementById('hRing').textContent=S.ring;
+}
+function beep(freq){
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+    if(!beep.ctx) beep.ctx=new AC();
+    var a=beep.ctx, o=a.createOscillator(), g=a.createGain();
+    o.type='sine'; o.frequency.value=freq;
+    g.gain.setValueAtTime(0.12,a.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001,a.currentTime+0.35);
+    o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime+0.36);
+  }catch(e){}
+}
+
+/* ---------------- input ---------------- */
+window.addEventListener('keydown',function(e){
+  var k=e.key.toLowerCase();
+  if([' ','arrowup','arrowdown','arrowleft','arrowright'].indexOf(k)>=0) e.preventDefault();
+  keys[k]=true;
+  if(k==='c') toggleCam();
+  if(k==='r'){ reset(); toast('처음 위치로 돌아왔어요'); }
+});
+window.addEventListener('keyup',function(e){ keys[e.key.toLowerCase()]=false; });
+
+function bindStick(el,state){
+  var nub=el.querySelector('.nub'), active=null;
+  function setFromEvent(e){
+    var r=el.getBoundingClientRect();
+    var dx=(e.clientX-(r.left+r.width/2))/(r.width/2);
+    var dy=(e.clientY-(r.top+r.height/2))/(r.height/2);
+    var len=Math.hypot(dx,dy);
+    if(len>1){dx/=len;dy/=len;}
+    state.x=dx; state.y=dy;
+    nub.style.transform='translate(calc(-50% + '+(dx*34)+'px), calc(-50% + '+(dy*34)+'px))';
+  }
+  el.addEventListener('pointerdown',function(e){active=e.pointerId;el.setPointerCapture(active);setFromEvent(e);e.preventDefault();});
+  el.addEventListener('pointermove',function(e){if(e.pointerId===active)setFromEvent(e);});
+  function end(e){ if(e.pointerId===active){active=null;state.x=0;state.y=0;nub.style.transform='translate(-50%,-50%)';} }
+  el.addEventListener('pointerup',end); el.addEventListener('pointercancel',end);
+}
+bindStick(document.getElementById('stickL'),stickL);
+bindStick(document.getElementById('stickR'),stickR);
+
+var btnCam=document.getElementById('btnCam');
+function toggleCam(){
+  S.camMode=(S.camMode+1)%2;
+  btnCam.textContent='카메라: '+(S.camMode===0?'추적':'FPV');
+  btnCam.blur();
+}
+btnCam.addEventListener('click',toggleCam);
+document.getElementById('btnReset').addEventListener('click',function(){reset();toast('처음 위치로 돌아왔어요');this.blur();});
+document.getElementById('btnLand').addEventListener('click',function(){
+  if(S.pos.y>0.8){ S.landing=true; toast('자동 착륙 중…'); } this.blur();
+});
+document.getElementById('difficulty').addEventListener('change',function(){
+  difficulty=parseInt(this.value,10); this.blur();
+});
+document.getElementById('btnDownload').addEventListener('click',function(){
+  var html='<!doctype html>\n'+document.documentElement.outerHTML;
+  var blob=new Blob([html],{type:'text/html;charset=utf-8'});
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download='index.html';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
+  toast('index.html을 내려받았어요');
+  this.blur();
+});
+
+/* ---------------- physics ---------------- */
+function step(dt,tNow){
+  var fwdIn=((keys['w']||keys['arrowup'])?1:0)-((keys['s']||keys['arrowdown'])?1:0)-stickL.y;
+  var strIn=((keys['d'])?1:0)-((keys['a'])?1:0)+stickL.x;
+  var yawIn=((keys['e']||keys['arrowright'])?1:0)-((keys['q']||keys['arrowleft'])?1:0)+stickR.x;
+  var upIn=((keys[' '])?1:0)-((keys['shift'])?1:0)-stickR.y;
+  fwdIn=Math.max(-1,Math.min(1,fwdIn)); strIn=Math.max(-1,Math.min(1,strIn));
+  yawIn=Math.max(-1,Math.min(1,yawIn)); upIn=Math.max(-1,Math.min(1,upIn));
+
+  var moving=Math.abs(fwdIn)+Math.abs(strIn)+Math.abs(upIn)+Math.abs(yawIn)>0.05;
+  if(moving&&!S.started&&!S.finished){
+    S.started=true;
+    document.getElementById('startHint').classList.add('hide');
+  }
+  if(S.started&&!S.finished) S.time+=dt;
+
+  if(S.landing){
+    upIn=-0.55; fwdIn=0; strIn=0; yawIn=0;
+    if(S.pos.y<=0.75){ S.landing=false; toast('착륙 완료'); }
+  }
+  if(S.dead){ upIn=-0.4; fwdIn=0; strIn=0; yawIn=0; }
+
+  S.yaw+=yawIn*1.7*dt;
+  var fx=Math.sin(S.yaw), fz=-Math.cos(S.yaw);   // forward
+  var rx=Math.cos(S.yaw), rz=Math.sin(S.yaw);    // right
+  var ACC=26;
+  S.vel.x+=(fx*fwdIn+rx*strIn)*ACC*dt;
+  S.vel.z+=(fz*fwdIn+rz*strIn)*ACC*dt;
+  S.vel.y+=upIn*20*dt;
+
+  // wind
+  var windAmp=[0,1.6,4.5][difficulty];
+  var windX=Math.sin(tNow*0.35)*windAmp+Math.sin(tNow*1.7)*windAmp*0.35;
+  var windZ=Math.cos(tNow*0.27)*windAmp*0.8;
+  S.windSpeed=Math.hypot(windX,windZ);
+  if(S.pos.y>1){ S.vel.x+=windX*dt*1.4; S.vel.z+=windZ*dt*1.4; }
+
+  // damping + gravity settle (hover assist)
+  var damp=Math.exp(-1.15*dt), dampY=Math.exp(-2.2*dt);
+  S.vel.x*=damp; S.vel.z*=damp; S.vel.y*=dampY;
+  var hSpeed=Math.hypot(S.vel.x,S.vel.z), MAXH=30;
+  if(hSpeed>MAXH){ S.vel.x*=MAXH/hSpeed; S.vel.z*=MAXH/hSpeed; }
+  S.vel.y=Math.max(-13,Math.min(13,S.vel.y));
+
+  S.pos.x+=S.vel.x*dt; S.pos.y+=S.vel.y*dt; S.pos.z+=S.vel.z*dt;
+  if(S.pos.y<0.65){ S.pos.y=0.65; if(S.vel.y<0)S.vel.y=0; }
+  if(S.pos.y>62){ S.pos.y=62; if(S.vel.y>0)S.vel.y=0; }
+  S.pos.x=Math.max(-225,Math.min(225,S.pos.x));
+  S.pos.z=Math.max(-225,Math.min(225,S.pos.z));
+
+  // building collision
+  for(var i=0;i<buildings.length;i++){
+    var b=buildings[i];
+    var dx=S.pos.x-b.x, dz=S.pos.z-b.z;
+    var px=b.w/2+1.1-Math.abs(dx), pz=b.d/2+1.1-Math.abs(dz);
+    if(px>0&&pz>0&&S.pos.y<b.h+0.4){
+      var impact=Math.hypot(S.vel.x,S.vel.z);
+      if(px<pz){ S.pos.x=b.x+(dx>0?1:-1)*(b.w/2+1.1); S.vel.x*=-0.35; }
+      else{ S.pos.z=b.z+(dz>0?1:-1)*(b.d/2+1.1); S.vel.z*=-0.35; }
+      if(impact>7&&tNow-S.crashMsgAt>2.5){
+        S.crashMsgAt=tNow;
+        S.hull=Math.max(0,S.hull-Math.round(impact));
+        S.battery=Math.max(0,S.battery-3);
+        toast(S.hull>0?('충돌! 기체 상태 '+S.hull+'%'):'기체가 크게 손상됐어요. 처음부터 눌러 주세요');
+        beep(140);
+      }
+    }
+  }
+
+  // battery
+  if(S.pos.y>0.8&&!S.dead){
+    S.battery-=dt*(0.22+hSpeed*0.012+Math.abs(S.vel.y)*0.01);
+    if(S.battery<=20&&!S.warned){ S.warned=true; toast('배터리 20% — 서둘러 주세요'); }
+    if(S.battery<=0){ S.battery=0; S.dead=true; toast('배터리가 다 돼서 착륙합니다'); }
+  }
+
+  // ring pass
+  if(S.ring<rings.length){
+    var r=rings[S.ring];
+    var dist=Math.hypot(S.pos.x-r.x,S.pos.y-r.y,S.pos.z-r.z);
+    if(dist<5.6){
+      S.ring++; updateMissionHud(); beep(660+S.ring*60);
+      if(S.ring>=rings.length){
+        S.finished=true; S.started=false;
+        if(S.best==null||S.time<S.best){ S.best=S.time; window.__best=S.time; }
+        toast('코스 완주! 기록 '+fmtTime(S.time),4200);
+      }else{
+        toast('링 '+S.ring+' 통과! 다음 링으로 가세요',1600);
+      }
+    }
+  }
+
+  // dust particles near ground
+  if(S.pos.y<4&&hSpeed>2&&Math.random()<0.5){
+    S.particles.push({x:S.pos.x+(Math.random()-0.5)*3,y:0.3,z:S.pos.z+(Math.random()-0.5)*3,
+      vx:(Math.random()-0.5)*4,vz:(Math.random()-0.5)*4,life:0.7});
+  }
+  S.particles=S.particles.filter(function(p){
+    p.life-=dt; p.x+=p.vx*dt; p.z+=p.vz*dt; p.y+=dt*0.8; return p.life>0;
+  });
+
+  S.fwdSpeed=S.vel.x*fx+S.vel.z*fz;
+  S.strSpeed=S.vel.x*rx+S.vel.z*rz;
+  S.hSpeed=hSpeed;
+}
+
+/* ---------------- 3D projection ---------------- */
+var cam={x:0,y:10,z:20}, cf={x:0,y:0,z:-1}, cr={x:1,y:0,z:0}, cu={x:0,y:1,z:0};
+function setupCamera(){
+  var fx=Math.sin(S.yaw), fz=-Math.cos(S.yaw);
+  var look;
+  if(S.camMode===0){
+    cam={x:S.pos.x-fx*17, y:S.pos.y+6.5, z:S.pos.z-fz*17};
+    if(cam.y<2.2)cam.y=2.2;
+    look={x:S.pos.x+fx*16, y:S.pos.y+0.5, z:S.pos.z+fz*16};
+  }else{
+    cam={x:S.pos.x+fx*0.6, y:S.pos.y+0.4, z:S.pos.z+fz*0.6};
+    look={x:S.pos.x+fx*30, y:S.pos.y-2.2, z:S.pos.z+fz*30};
+  }
+  var dx=look.x-cam.x, dy=look.y-cam.y, dz=look.z-cam.z;
+  var len=Math.hypot(dx,dy,dz)||1;
+  cf={x:dx/len,y:dy/len,z:dz/len};
+  var rx=cf.z*0-1*0, rlen;
+  // right = cf × up(0,1,0) -> (cf.z*0 - ... ) compute properly:
+  var rX=cf.y*0-cf.z*1, rY=cf.z*0-cf.x*0, rZ=cf.x*1-cf.y*0;
+  // note: cf×up = (cf.y*0-cf.z*1, cf.z*0-cf.x*0, cf.x*1-cf.y*0) = (-cf.z,0,cf.x)
+  rX=-cf.z; rY=0; rZ=cf.x;
+  rlen=Math.hypot(rX,rY,rZ)||1;
+  cr={x:rX/rlen,y:rY/rlen,z:rZ/rlen};
+  cu={x:cr.y*cf.z-cr.z*cf.y, y:cr.z*cf.x-cr.x*cf.z, z:cr.x*cf.y-cr.y*cf.x};
+}
+function toCam(p){
+  var dx=p.x-cam.x, dy=p.y-cam.y, dz=p.z-cam.z;
+  return {x:dx*cr.x+dy*cr.y+dz*cr.z,
+          y:dx*cu.x+dy*cu.y+dz*cu.z,
+          z:dx*cf.x+dy*cf.y+dz*cf.z};
+}
+function proj(c){
+  var f=H*0.95;
+  return {x:W/2+c.x/c.z*f, y:H/2-c.y/c.z*f, z:c.z, s:f/c.z};
+}
+function clipPoly(pts){ // clip against z>=0.8 in camera space
+  var out=[], NEAR=0.8;
+  for(var i=0;i<pts.length;i++){
+    var a=pts[i], b=pts[(i+1)%pts.length];
+    var aIn=a.z>=NEAR, bIn=b.z>=NEAR;
+    if(aIn) out.push(a);
+    if(aIn!==bIn){
+      var t=(NEAR-a.z)/(b.z-a.z);
+      out.push({x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t, z:NEAR});
+    }
+  }
+  return out;
+}
+function poly3D(points,fill,stroke,lineW){
+  var camPts=points.map(toCam);
+  var clipped=clipPoly(camPts);
+  if(clipped.length<3) return;
+  ctx.beginPath();
+  clipped.forEach(function(c,i){
+    var s=proj(c);
+    if(i===0)ctx.moveTo(s.x,s.y); else ctx.lineTo(s.x,s.y);
+  });
+  ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lineW||1;ctx.stroke();}
+}
+function line3D(a,b,style,width){
+  var ca=toCam(a), cb=toCam(b);
+  var clipped=clipPoly([ca,cb,cb]); // degenerate; handle manually below
+  if(ca.z<0.8&&cb.z<0.8) return;
+  if(ca.z<0.8||cb.z<0.8){
+    var t=(0.8-ca.z)/(cb.z-ca.z);
+    var mid={x:ca.x+(cb.x-ca.x)*t,y:ca.y+(cb.y-ca.y)*t,z:0.8};
+    if(ca.z<0.8)ca=mid; else cb=mid;
+  }
+  var sa=proj(ca), sb=proj(cb);
+  ctx.beginPath(); ctx.moveTo(sa.x,sa.y); ctx.lineTo(sb.x,sb.y);
+  ctx.strokeStyle=style; ctx.lineWidth=width||2; ctx.lineCap='round'; ctx.stroke();
+}
+function shade(hex,f){
+  var n=parseInt(hex.slice(1),16);
+  var r=Math.min(255,((n>>16)&255)*f), g=Math.min(255,((n>>8)&255)*f), b=Math.min(255,(n&255)*f);
+  return 'rgb('+(r|0)+','+(g|0)+','+(b|0)+')';
+}
+
+/* ---------------- scene drawing ---------------- */
+function draw(tNow){
+  setupCamera();
+  // sky
+  var sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,'#4ea8e8'); sky.addColorStop(0.55,'#9fd3f5'); sky.addColorStop(1,'#e6f5ff');
+  ctx.fillStyle=sky; ctx.fillRect(0,0,W,H);
+
+  // sun (fixed world direction, parallax by yaw)
+  var sunAng=Math.atan2(0.55,-0.75)-S.yaw;
+  var sunX=W/2+Math.sin(sunAng)*W*0.62, sunY=H*0.16;
+  if(Math.cos(sunAng)>0.15){
+    var glow=ctx.createRadialGradient(sunX,sunY,4,sunX,sunY,90);
+    glow.addColorStop(0,'rgba(255,246,200,0.95)'); glow.addColorStop(0.25,'rgba(255,236,170,0.55)');
+    glow.addColorStop(1,'rgba(255,236,170,0)');
+    ctx.fillStyle=glow; ctx.beginPath(); ctx.arc(sunX,sunY,90,0,7); ctx.fill();
+    ctx.fillStyle='#fff7d6'; ctx.beginPath(); ctx.arc(sunX,sunY,24,0,7); ctx.fill();
+  }
+
+  // distant mountains (parallax silhouette)
+  ctx.beginPath();
+  var baseY=H*0.52;
+  ctx.moveTo(0,baseY);
+  for(var mx=0;mx<=W;mx+=26){
+    var a=(mx/W-0.5)*1.9+S.yaw;
+    var mh=44+Math.abs(Math.sin(a*3.1))*58+Math.abs(Math.sin(a*7.3+1.4))*30;
+    ctx.lineTo(mx,baseY-mh);
+  }
+  ctx.lineTo(W,baseY); ctx.closePath();
+  ctx.fillStyle='rgba(110,150,185,0.55)'; ctx.fill();
+
+  // clouds
+  clouds.forEach(function(cl){
+    var c=toCam(cl); if(c.z<4)return;
+    var s=proj(c), r=cl.s*s.s*0.55;
+    if(s.x<-r*2||s.x>W+r*2||s.y<-r||s.y>H*0.6)return;
+    ctx.fillStyle='rgba(255,255,255,0.88)';
+    [[0,0,1],[-0.8,0.12,0.66],[0.8,0.14,0.72],[0.25,-0.3,0.6]].forEach(function(p){
+      ctx.beginPath(); ctx.ellipse(s.x+p[0]*r,s.y+p[1]*r,r*p[2],r*p[2]*0.42,0,0,7); ctx.fill();
+    });
+  });
+
+  /* ground cells */
+  var CELL=20, RANGE=13;
+  var ccx=Math.round(cam.x/CELL), ccz=Math.round(cam.z/CELL);
+  var cells=[];
+  for(var ix=ccx-RANGE;ix<=ccx+RANGE;ix++)for(var iz=ccz-RANGE;iz<=ccz+RANGE;iz++){
+    var cxp=ix*CELL, czp=iz*CELL;
+    var d=Math.hypot(cxp-cam.x,czp-cam.z);
+    if(d>300)continue;
+    cells.push({ix:ix,iz:iz,x:cxp,z:czp,d:d});
+  }
+  cells.sort(function(a,b){return b.d-a.d;});
+  cells.forEach(function(cell){
+    var x0=cell.x-CELL/2,x1=cell.x+CELL/2,z0=cell.z-CELL/2,z1=cell.z+CELL/2;
+    var isRoad=(Math.abs(((cell.x%76)+76)%76)<11)||(Math.abs(((cell.z%76)+76)%76)<11);
+    var checker=((cell.ix+cell.iz)%2+2)%2===0;
+    var col=isRoad?'#5d6a72':(checker?'#69b45e':'#5da854');
+    poly3D([{x:x0,y:0,z:z0},{x:x1,y:0,z:z0},{x:x1,y:0,z:z1},{x:x0,y:0,z:z1}],col);
+    if(isRoad){ // center dashes
+      poly3D([{x:cell.x-0.35,y:0.02,z:z0+3},{x:cell.x+0.35,y:0.02,z:z0+3},
+              {x:cell.x+0.35,y:0.02,z:z0+8},{x:cell.x-0.35,y:0.02,z:z0+8}],'rgba(255,255,255,0.65)');
+    }
+  });
+
+  /* landing pad */
+  var padPts=[];
+  for(var pa=0;pa<28;pa++){var ang=pa/28*Math.PI*2;padPts.push({x:Math.cos(ang)*9,y:0.05,z:Math.sin(ang)*9});}
+  poly3D(padPts,'#39434c','rgba(255,255,255,0.85)',2);
+  var ringPts=[];
+  for(var pb=0;pb<28;pb++){var ang2=pb/28*Math.PI*2;ringPts.push({x:Math.cos(ang2)*7.4,y:0.07,z:Math.sin(ang2)*7.4});}
+  poly3D(ringPts,null,'#f5b921',3);
+  // H marking
+  [[-2.6,-3,-2.6,3],[2.6,-3,2.6,3],[-2.6,0,2.6,0]].forEach(function(L){
+    line3D({x:L[0],y:0.08,z:L[1]},{x:L[2],y:0.08,z:L[3]},'#ffffff',4);
+  });
+
+  /* drone shadow */
+  var shC=toCam({x:S.pos.x,y:0.06,z:S.pos.z});
+  if(shC.z>1){
+    var sh=proj(shC), shR=Math.max(6,2.6*sh.s);
+    ctx.fillStyle='rgba(20,40,25,'+Math.max(0.05,0.34-S.pos.y*0.008)+')';
+    ctx.beginPath(); ctx.ellipse(sh.x,sh.y,shR,shR*0.36,0,0,7); ctx.fill();
+  }
+
+  /* buildings + trees, painter sorted */
+  var items=[];
+  buildings.forEach(function(b){
+    var d=Math.hypot(b.x-cam.x,b.z-cam.z);
+    if(d<300)items.push({d:d,b:b});
+  });
+  trees.forEach(function(tr){
+    var d=Math.hypot(tr.x-cam.x,tr.z-cam.z);
+    if(d<240)items.push({d:d,tr:tr});
+  });
+  items.sort(function(a,b){return b.d-a.d;});
+  items.forEach(function(it){
+    if(it.b) drawBuilding(it.b); else drawTree(it.tr);
+  });
+
+  /* guide beacon at next ring */
+  if(S.ring<rings.length){
+    var nr=rings[S.ring];
+    var pulse=0.35+0.25*Math.sin(tNow*4);
+    line3D({x:nr.x,y:0,z:nr.z},{x:nr.x,y:nr.y+9,z:nr.z},'rgba(240,100,35,'+pulse+')',3);
+  }
+
+  /* rings */
+  var ringItems=rings.map(function(r,i){
+    return {r:r,i:i,d:Math.hypot(r.x-cam.x,r.z-cam.z)};
+  }).sort(function(a,b){return b.d-a.d;});
+  ringItems.forEach(function(it){ drawRing(it.r,it.i,tNow); });
+
+  /* dust */
+  S.particles.forEach(function(p){
+    var c=toCam(p); if(c.z<1)return;
+    var s=proj(c);
+    ctx.fillStyle='rgba(210,200,170,'+(p.life*0.4)+')';
+    ctx.beginPath(); ctx.arc(s.x,s.y,Math.max(2,1.4*s.s),0,7); ctx.fill();
+  });
+
+  /* drone / FPV */
+  if(S.camMode===0) drawDrone(tNow); else drawFPV(tNow);
+  drawCompass();
+}
+
+function drawBuilding(b){
+  var x0=b.x-b.w/2,x1=b.x+b.w/2,z0=b.z-b.d/2,z1=b.z+b.d/2,h=b.h;
+  var base=b.hue<0.33?'#c9d4dc':(b.hue<0.66?'#d8c9b4':'#bccad6');
+  var faces=[
+    {pts:[{x:x0,y:0,z:z0},{x:x1,y:0,z:z0},{x:x1,y:h,z:z0},{x:x0,y:h,z:z0}],f:0.92,nz:-1},
+    {pts:[{x:x1,y:0,z:z1},{x:x0,y:0,z:z1},{x:x0,y:h,z:z1},{x:x1,y:h,z:z1}],f:0.78,nz:1},
+    {pts:[{x:x0,y:0,z:z1},{x:x0,y:0,z:z0},{x:x0,y:h,z:z0},{x:x0,y:h,z:z1}],f:0.84,nx:-1},
+    {pts:[{x:x1,y:0,z:z0},{x:x1,y:0,z:z1},{x:x1,y:h,z:z1},{x:x1,y:h,z:z0}],f:1.0,nx:1}
+  ];
+  faces.forEach(function(face){
+    // skip back faces
+    if(face.nz&&((cam.z-b.z)*face.nz<0))return;
+    if(face.nx&&((cam.x-b.x)*face.nx<0))return;
+    poly3D(face.pts,shade(base,face.f*b.tone),'rgba(60,80,95,0.35)',1);
+  });
+  poly3D([{x:x0,y:h,z:z0},{x:x1,y:h,z:z0},{x:x1,y:h,z:z1},{x:x0,y:h,z:z1}],
+         shade('#8d9aa4',b.tone),'rgba(60,80,95,0.4)',1);
+  // windows on the two camera-facing sides (sparse grid)
+  var cols=Math.max(2,Math.floor(b.w/4)), rows=Math.max(2,Math.floor(h/4.5));
+  for(var rI=0;rI<rows;rI++)for(var cI=0;cI<cols;cI++){
+    if(((rI*7+cI*3+b.x|0)%3)===0)continue;
+    var wy=2.2+rI*4.2; if(wy>h-1.4)continue;
+    var wx=x0+2+cI*(b.w-4)/Math.max(1,cols-1);
+    if(cam.z<b.z) poly3D([{x:wx-0.8,y:wy,z:z0-0.03},{x:wx+0.8,y:wy,z:z0-0.03},
+                          {x:wx+0.8,y:wy+1.7,z:z0-0.03},{x:wx-0.8,y:wy+1.7,z:z0-0.03}],'rgba(70,110,140,0.75)');
+    if(cam.z>b.z) poly3D([{x:wx-0.8,y:wy,z:z1+0.03},{x:wx+0.8,y:wy,z:z1+0.03},
+                          {x:wx+0.8,y:wy+1.7,z:z1+0.03},{x:wx-0.8,y:wy+1.7,z:z1+0.03}],'rgba(70,110,140,0.6)');
+  }
+}
+function drawTree(tr){
+  var top={x:tr.x,y:4.6*tr.s,z:tr.z};
+  line3D({x:tr.x,y:0,z:tr.z},{x:tr.x,y:2*tr.s,z:tr.z},'#6b4a2f',Math.max(1.5,0.35*proj(toCam(tr)).s||2));
+  var c=toCam(top); if(c.z<1)return;
+  var s=proj(c), r=2.1*tr.s*s.s;
+  if(r<1.5)return;
+  ctx.fillStyle='#3e8e4f';
+  ctx.beginPath(); ctx.arc(s.x,s.y,r,0,7); ctx.fill();
+  ctx.fillStyle='#4da75f';
+  ctx.beginPath(); ctx.arc(s.x-r*0.3,s.y-r*0.32,r*0.62,0,7); ctx.fill();
+}
+function drawRing(r,idx,tNow){
+  var R=6, pts=[];
+  for(var i=0;i<=40;i++){
+    var a=i/40*Math.PI*2, co=Math.cos(a)*R, si=Math.sin(a)*R;
+    pts.push({x:r.x+r.ux*co, y:r.y+si, z:r.z+r.uz*co});
+  }
+  var isNext=idx===S.ring, done=idx<S.ring;
+  var col=done?'rgba(55,214,122,0.4)':(isNext?'#f06423':'rgba(255,255,255,0.85)');
+  var c=toCam(r), width=isNext?Math.max(4,190/Math.max(6,c.z)):Math.max(2.5,120/Math.max(6,c.z));
+  if(isNext){
+    // glow pass
+    for(var g=0;g<pts.length-1;g++) line3D(pts[g],pts[g+1],'rgba(240,100,35,'+(0.22+0.12*Math.sin(tNow*5))+')',width*2.6);
+  }
+  for(var j=0;j<pts.length-1;j++) line3D(pts[j],pts[j+1],col,width);
+  // number flag
+  if(c.z>2){
+    var s=proj(toCam({x:r.x,y:r.y+R+1.6,z:r.z}));
+    var fs=Math.max(11,Math.min(26,340/c.z));
+    ctx.font='900 '+fs+'px "Noto Sans KR",sans-serif';
+    ctx.textAlign='center';
+    ctx.fillStyle=isNext?'#f06423':'rgba(255,255,255,0.92)';
+    ctx.strokeStyle='rgba(8,22,36,0.55)'; ctx.lineWidth=3;
+    ctx.strokeText(String(idx+1),s.x,s.y); ctx.fillText(String(idx+1),s.x,s.y);
+  }
+}
+
+function drawDrone(tNow){
+  var c=toCam(S.pos); if(c.z<1)return;
+  var s=proj(c);
+  var size=Math.max(46,Math.min(120,5.2*s.s));
+  var roll=Math.max(-0.5,Math.min(0.5,-S.strSpeed*0.022));
+  var pitch=Math.max(-0.32,Math.min(0.32,S.fwdSpeed*0.014));
+  var bob=Math.sin(tNow*2.4)*2;
+  ctx.save();
+  ctx.translate(s.x,s.y+bob);
+  ctx.rotate(roll);
+  ctx.scale(1,1-pitch*0.55);
+  var u=size/100;
+  // arms
+  ctx.strokeStyle='#26333f'; ctx.lineWidth=7*u; ctx.lineCap='round';
+  [[-46,-20],[46,-20],[-40,22],[40,22]].forEach(function(p){
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(p[0]*u,p[1]*u); ctx.stroke();
+  });
+  // rotors (spinning blur)
+  [[-50,-24],[50,-24],[-44,26],[44,26]].forEach(function(p,i){
+    ctx.save(); ctx.translate(p[0]*u,p[1]*u);
+    ctx.fillStyle='rgba(30,45,60,0.28)';
+    ctx.beginPath(); ctx.ellipse(0,0,27*u,6.5*u,0,0,7); ctx.fill();
+    ctx.strokeStyle='rgba(20,32,44,0.75)'; ctx.lineWidth=2.6*u;
+    var a=tNow*55*(i%2?1:-1)+i;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a)*25*u,Math.sin(a)*5.5*u);
+    ctx.lineTo(-Math.cos(a)*25*u,-Math.sin(a)*5.5*u);
+    ctx.stroke();
+    ctx.fillStyle='#f06423';
+    ctx.beginPath(); ctx.arc(0,0,4.4*u,0,7); ctx.fill();
+    ctx.restore();
+  });
+  // body
+  var bodyGrad=ctx.createLinearGradient(0,-18*u,0,20*u);
+  bodyGrad.addColorStop(0,'#4b5c6b'); bodyGrad.addColorStop(0.5,'#2e3d4b'); bodyGrad.addColorStop(1,'#1d2934');
+  ctx.fillStyle=bodyGrad;
+  ctx.beginPath();
+  if(ctx.roundRect) ctx.roundRect(-30*u,-17*u,60*u,34*u,13*u); else ctx.rect(-30*u,-17*u,60*u,34*u);
+  ctx.fill();
+  ctx.fillStyle='#f06423';
+  ctx.beginPath();
+  if(ctx.roundRect) ctx.roundRect(-30*u,-17*u,60*u,9*u,5*u); else ctx.rect(-30*u,-17*u,60*u,9*u);
+  ctx.fill();
+  // gimbal camera
+  ctx.fillStyle='#141e28';
+  ctx.beginPath(); ctx.arc(0,17*u,10*u,0,7); ctx.fill();
+  ctx.fillStyle='#69c7ff';
+  ctx.beginPath(); ctx.arc(0,17*u,5*u,0,7); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.9)';
+  ctx.beginPath(); ctx.arc(-1.8*u,15.4*u,1.8*u,0,7); ctx.fill();
+  // LEDs
+  var blink=Math.sin(tNow*6)>0;
+  ctx.fillStyle=blink?'#ff4757':'#7a1f28';
+  ctx.beginPath(); ctx.arc(-30*u,4*u,3.6*u,0,7); ctx.fill();
+  ctx.fillStyle=blink?'#2ed573':'#14663a';
+  ctx.beginPath(); ctx.arc(30*u,4*u,3.6*u,0,7); ctx.fill();
+  // legs
+  ctx.strokeStyle='#26333f'; ctx.lineWidth=4.5*u;
+  [[-16],[16]].forEach(function(p){
+    ctx.beginPath(); ctx.moveTo(p[0]*u,15*u); ctx.lineTo(p[0]*u,30*u); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo((p[0]-8)*u,30*u); ctx.lineTo((p[0]+8)*u,30*u); ctx.stroke();
+  });
+  ctx.restore();
+}
+function drawFPV(tNow){
+  ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.lineWidth=2;
+  var cx=W/2, cy=H/2;
+  ctx.beginPath();
+  ctx.moveTo(cx-26,cy); ctx.lineTo(cx-8,cy);
+  ctx.moveTo(cx+8,cy); ctx.lineTo(cx+26,cy);
+  ctx.moveTo(cx,cy-26); ctx.lineTo(cx,cy-8);
+  ctx.moveTo(cx,cy+8); ctx.lineTo(cx,cy+26);
+  ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx,cy,3,0,7); ctx.fillStyle='#f06423'; ctx.fill();
+  // rotor arms at bottom corners
+  ctx.strokeStyle='rgba(30,45,60,0.8)'; ctx.lineWidth=10; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(-10,H+6); ctx.lineTo(W*0.16,H*0.9); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(W+10,H+6); ctx.lineTo(W*0.84,H*0.9); ctx.stroke();
+  ctx.fillStyle='rgba(30,45,60,0.3)';
+  ctx.beginPath(); ctx.ellipse(W*0.17,H*0.895,W*0.09,10,0,0,7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(W*0.83,H*0.895,W*0.09,10,0,0,7); ctx.fill();
+}
+function drawCompass(){
+  if(W<620) return; // heading is already in the stats HUD on phones
+  var w=Math.min(340,W*0.44), x=W/2-w/2, y=64;
+  ctx.fillStyle='rgba(8,22,36,0.55)';
+  ctx.beginPath();
+  if(ctx.roundRect)ctx.roundRect(x,y,w,26,13); else ctx.rect(x,y,w,26);
+  ctx.fill();
+  var heading=((S.yaw*180/Math.PI)%360+360)%360;
+  var labels={0:'북',45:'북동',90:'동',135:'남동',180:'남',225:'남서',270:'서',315:'북서'};
+  ctx.font='700 12px "Noto Sans KR",sans-serif'; ctx.textAlign='center';
+  for(var deg=0;deg<360;deg+=15){
+    var diff=((deg-heading+540)%360)-180;
+    if(Math.abs(diff)>62)continue;
+    var px=W/2+diff/62*(w/2-8);
+    if(labels[deg]){
+      ctx.fillStyle=deg===0?'#ffb27a':'#eaf4fc';
+      ctx.fillText(labels[deg],px,y+17);
+    }else{
+      ctx.fillStyle='rgba(255,255,255,0.5)';
+      ctx.fillRect(px-0.75,y+9,1.5,8);
+    }
+  }
+  ctx.fillStyle='#f06423';
+  ctx.beginPath();
+  ctx.moveTo(W/2-5,y-2); ctx.lineTo(W/2+5,y-2); ctx.lineTo(W/2,y+5); ctx.closePath(); ctx.fill();
+}
+
+/* ---------------- HUD + minimap ---------------- */
+var elAlt=document.getElementById('hAlt'), elSpd=document.getElementById('hSpd'),
+    elHdg=document.getElementById('hHdg'), elWind=document.getElementById('hWind'),
+    elBat=document.getElementById('hBat'), batFill=document.getElementById('batFill'),
+    elTime=document.getElementById('hTime'),
+    guideArrow=document.getElementById('guideArrow'),
+    guideDist=document.getElementById('guideDist');
+var dirs=['북','북동','동','남동','남','남서','서','북서'];
+function updateHud(){
+  elAlt.textContent=S.pos.y.toFixed(1)+' m';
+  elSpd.textContent=Math.hypot(S.vel.x,S.vel.y,S.vel.z).toFixed(1)+' m/s';
+  var heading=((S.yaw*180/Math.PI)%360+360)%360;
+  elHdg.textContent=dirs[Math.round(heading/45)%8]+' '+Math.round(heading)+'°';
+  elWind.textContent=(S.windSpeed||0).toFixed(1)+' m/s';
+  elBat.textContent=Math.ceil(S.battery)+'%';
+  batFill.style.width=S.battery+'%';
+  batFill.className='battery-fill'+(S.battery<15?' crit':S.battery<35?' low':'');
+  elTime.textContent=fmtTime(S.time)+(S.best!=null?' · 최고 '+fmtTime(S.best):'');
+  if(S.ring<rings.length){
+    var r=rings[S.ring];
+    var dx=r.x-S.pos.x, dz=r.z-S.pos.z;
+    var bearing=Math.atan2(dx,-dz);
+    var rel=bearing-S.yaw;
+    guideArrow.style.transform='rotate('+(rel*180/Math.PI)+'deg)';
+    guideDist.textContent='다음 링 '+Math.round(Math.hypot(dx,r.y-S.pos.y,dz))+'m';
+  }else{
+    guideArrow.style.transform='rotate(0deg)';
+    guideDist.textContent='코스 완주!';
+  }
+}
+function drawMinimap(){
+  var s=236, scale=s/2/150;
+  mctx.clearRect(0,0,s,s);
+  mctx.fillStyle='rgba(70,140,80,0.35)';
+  mctx.fillRect(0,0,s,s);
+  function mx(x){return s/2+x*scale;}
+  function mz(z){return s/2+z*scale;}
+  mctx.fillStyle='rgba(200,215,228,0.75)';
+  buildings.forEach(function(b){
+    mctx.fillRect(mx(b.x-b.w/2),mz(b.z-b.d/2),Math.max(2,b.w*scale),Math.max(2,b.d*scale));
+  });
+  // pad
+  mctx.strokeStyle='#f5b921'; mctx.lineWidth=2.5;
+  mctx.beginPath(); mctx.arc(mx(0),mz(0),9*scale,0,7); mctx.stroke();
+  // rings
+  rings.forEach(function(r,i){
+    mctx.beginPath(); mctx.arc(mx(r.x),mz(r.z),i===S.ring?9:6,0,7);
+    mctx.fillStyle=i<S.ring?'#37d67a':(i===S.ring?'#f06423':'rgba(255,255,255,0.9)');
+    mctx.fill();
+    mctx.fillStyle='#0a1622'; mctx.font='900 10px sans-serif'; mctx.textAlign='center';
+    mctx.fillText(String(i+1),mx(r.x),mz(r.z)+3.5);
+  });
+  // drone
+  mctx.save();
+  mctx.translate(mx(S.pos.x),mz(S.pos.z));
+  mctx.rotate(S.yaw);
+  mctx.fillStyle='#fff'; mctx.strokeStyle='#f06423'; mctx.lineWidth=2;
+  mctx.beginPath();
+  mctx.moveTo(0,-11); mctx.lineTo(7,8); mctx.lineTo(0,4); mctx.lineTo(-7,8); mctx.closePath();
+  mctx.fill(); mctx.stroke();
+  mctx.restore();
+}
+
+/* ---------------- main loop ---------------- */
+reset();
+var last=performance.now();
+function frame(now){
+  var dt=Math.min(0.05,(now-last)/1000); last=now;
+  var tNow=now/1000;
+  step(dt,tNow);
+  draw(tNow);
+  updateHud();
+  drawMinimap();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
